@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Fortnite Ch1 S1 - Mobile Big Edition</title>
+  <style>
+    body { margin:0; overflow:hidden; background:#000; font-family:Arial; color:white; touch-action:none; }
+    canvas { display:block; width:100%; height:100%; }
+    #ui { position:absolute; top:10px; left:10px; font-size:18px; pointer-events:none; z-index:10; text-shadow:2px 2px 4px #000; }
+    #shop { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,0.95); padding:25px; border:5px solid #ffcc00; display:none; text-align:center; border-radius:12px; max-width:90%; z-index:30; }
+    #buildUI { position:absolute; bottom:80px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.8); padding:10px; border-radius:10px; display:none; z-index:20; font-size:16px; }
+    #lootPopup { position:absolute; top:30%; left:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,0.95); padding:20px; border:4px solid gold; display:none; z-index:40; text-align:center; max-width:85%; }
+    .btn { position:absolute; background:rgba(255,255,255,0.25); color:white; border:none; border-radius:50%; width:70px; height:70px; font-size:20px; z-index:25; }
+    #jumpBtn { bottom:140px; right:100px; }
+    #shootBtn { bottom:100px; right:30px; background:rgba(255,0,0,0.4); }
+  </style>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+</head>
+<body>
+  <canvas id="renderCanvas"></canvas>
+  
+  <div id="ui">
+    V-Bucks: <span id="vbucks">0</span> | Kills: <span id="kills">0</span> | Health: <span id="health">100</span>
+  </div>
+  
+  <button class="btn" id="jumpBtn" onclick="toggleGlide()">🦅</button>
+  <button class="btn" id="shootBtn" ontouchstart="shoot()">🔫</button>
+
+  <div id="shop">
+    <h2>Item Shop</h2>
+    <button onclick="buySkin(100, '#FF0000')">Red Knight (100)</button><br><br>
+    <button onclick="buySkin(150, '#00FF00')">Lucky Clover (150)</button><br><br>
+    <button onclick="toggleShop()">Close</button>
+  </div>
+
+  <div id="buildUI">
+    <strong>BUILD MODE</strong><br>1 Wood | 2 Metal | 3 Brick | Tap ground to place
+  </div>
+
+  <div id="lootPopup">
+    <h3 id="lootTitle">Chest!</h3>
+    <p id="lootContent"></p>
+    <button onclick="closeLoot()">OK</button>
+  </div>
+
+  <script>
+    // ====================================================
+    // BIG MOBILE Fortnite Chapter 1 Season 1
+    // Expanded map, loot, building, touch controls
+    // ====================================================
+
+    const canvas = document.getElementById("renderCanvas");
+    const engine = new BABYLON.Engine(canvas, true, {preserveDrawingBuffer: true, stencil: true});
+    let scene, player, camera, gun, vbucks = 0, kills = 0, health = 100, inBus = true;
+    let stormRadius = 600, buildMode = false, currentMaterial = "wood";
+    let sounds = {};
+    let moveDirection = new BABYLON.Vector3();
+
+    function createScene() {
+      scene = new BABYLON.Scene(engine);
+      scene.clearColor = new BABYLON.Color3(0.03, 0.4, 0.75);
+      scene.fogMode = BABYLON.Scene.FOGMODE_EXP2;
+      scene.fogDensity = 0.0012;
+      scene.fogColor = new BABYLON.Color3(0.45, 0.65, 0.95);
+
+      const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0,1,0), scene);
+      hemi.intensity = 1.1;
+      const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.6,-1,-0.4), scene);
+      sun.intensity = 1.8;
+
+      camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/3.3, 45, new BABYLON.Vector3(0,25,0), scene);
+      camera.attachControl(canvas, true);
+
+      // Massive mobile-optimized ground
+      const ground = BABYLON.MeshBuilder.CreateGround("ground", {width:2000, height:2000}, scene);
+      const gMat = new BABYLON.StandardMaterial("gmat", scene);
+      gMat.diffuseColor = new BABYLON.Color3(0.12, 0.5, 0.12);
+      ground.material = gMat;
+
+      // Player
+      player = BABYLON.MeshBuilder.CreateCapsule("player", {height:4.8, radius:0.95}, scene);
+      const pMat = new BABYLON.StandardMaterial("pmat", scene);
+      pMat.diffuseColor = new BABYLON.Color3(1, 0.82, 0.4);
+      player.material = pMat;
+      player.position.y = 45;
+
+      // Gun
+      gun = BABYLON.MeshBuilder.CreateBox("gun", {width:0.45, height:0.45, depth:2.8}, scene);
+      gun.parent = player;
+      gun.position = new BABYLON.Vector3(1.5, 1.8, 2);
+      gun.rotation = new BABYLON.Vector3(0.45, 0, 0);
+      const gMat = new BABYLON.StandardMaterial("gmat", scene);
+      gMat.diffuseColor = new BABYLON.Color3(0.05,0.05,0.05);
+      gun.material = gMat;
+
+      // Battle Bus
+      const bus = BABYLON.MeshBuilder.CreateBox("bus", {width:24, height:11, depth:55}, scene);
+      bus.position = new BABYLON.Vector3(-700, 210, 0);
+      const bMat = new BABYLON.StandardMaterial("bmat", scene);
+      bMat.diffuseColor = new BABYLON.Color3(0.6, 0.05, 0.05);
+      bus.material = bMat;
+
+      // === HUGE CHAPTER 1 MAP ===
+      function createHouse(x, z, color) {
+        const house = BABYLON.MeshBuilder.CreateBox("house", {width:30, height:19, depth:28}, scene);
+        house.position = new BABYLON.Vector3(x, 9.5, z);
+        const mat = new BABYLON.StandardMaterial("hmat", scene);
+        mat.diffuseColor = color;
+        house.material = mat;
+      }
+
+      // Pleasant Park (big cluster)
+      for (let i = 0; i < 12; i++) createHouse(-220 + i*50, -180 + (i%5)*40, new BABYLON.Color3(0.92,0.78,0.62));
+      // Dusty Depot
+      for (let i = 0; i < 15; i++) {
+        const f = BABYLON.MeshBuilder.CreateBox("factory", {width:38, height:30, depth:38}, scene);
+        f.position = new BABYLON.Vector3(220 + i*65, 15, -200 + i*45);
+        f.material = new BABYLON.StandardMaterial("fmat", scene);
+        f.material.diffuseColor = new BABYLON.Color3(0.36,0.36,0.42);
+      }
+      // More POIs
+      createHouse(380, 220, new BABYLON.Color3(0.68,0.9,0.68));
+      createHouse(-450, 320, new BABYLON.Color3(0.95,0.58,0.72));
+
+      // Lots of trees
+      for (let i = 0; i < 180; i++) {
+        const tree = BABYLON.MeshBuilder.CreateCylinder("tree", {height:26, diameter:10}, scene);
+        tree.position = new BABYLON.Vector3(Math.random()*1600-800, 13, Math.random()*1600-800);
+        tree.material = new BABYLON.StandardMaterial("tmat", scene);
+        tree.material.diffuseColor = new BABYLON.Color3(0.04,0.4,0.04);
+      }
+
+      // Bots
+      for (let i = 0; i < 70; i++) {
+        const bot = BABYLON.MeshBuilder.CreateCapsule("bot"+i, {height:4.6, radius:0.95}, scene);
+        bot.position = new BABYLON.Vector3(Math.random()*1100-550, 22, Math.random()*1100-550);
+        bot.material = new BABYLON.StandardMaterial("bmat", scene);
+        bot.material.diffuseColor = new BABYLON.Color3(0.85, 0.12, 0.12);
+      }
+
+      // Chests
+      function spawnChest(x, z, rare) {
+        const chest = BABYLON.MeshBuilder.CreateBox("chest", {width:9, height:6, depth:9}, scene);
+        chest.position = new BABYLON.Vector3(x, 4, z);
+        chest.material = new BABYLON.StandardMaterial("cmat", scene);
+        chest.material.diffuseColor = rare ? new BABYLON.Color3(0.8,0.1,0.8) : new BABYLON.Color3(0.65,0.45,0.25);
+        chest.isRare = rare;
+        return chest;
+      }
+      for (let i = 0; i < 35; i++) spawnChest(Math.random()*1400-700, Math.random()*1400-700, false);
+      for (let i = 0; i < 12; i++) spawnChest(Math.random()*1200-600, Math.random()*1200-600, true);
+
+      // Storm
+      const storm = BABYLON.MeshBuilder.CreateDisc("storm", {radius: stormRadius}, scene);
+      storm.rotation.x = Math.PI/2;
+      storm.position.y = 1;
+      const sMat = new BABYLON.StandardMaterial("smat", scene);
+      sMat.diffuseColor = new BABYLON.Color3(0.08,0.18,0.68);
+      sMat.alpha = 0.28;
+      storm.material = sMat;
+
+      // Sounds
+      sounds = {
+        gunshot: new BABYLON.Sound("gun", "https://freesound.org/data/previews/276/276951_5121236-lq.mp3", scene),
+        footstep: new BABYLON.Sound("step", "https://freesound.org/data/previews/66/66924_931655-lq.mp3", scene),
+        storm: new BABYLON.Sound("storm", "https://freesound.org/data/previews/202/202619_3699157-lq.mp3", scene, null, {loop:true, autoplay:true, volume:0.45})
+      };
+
+      // Game loop
+      scene.onBeforeRenderObservable.add(() => {
+        if (inBus) {
+          bus.position.x += 3.3;
+          player.position.x = bus.position.x;
+          player.position.y = bus.position.y - 11;
+          player.position.z = bus.position.z;
+          if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_SPACE)) inBus = false;
+          return;
+        }
+
+        // Mobile-friendly movement (touch drag support via camera + keyboard fallback)
+        const speed = 0.75;
+        if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_W)) player.position.z -= speed;
+        if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_S)) player.position.z += speed;
+        if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_A)) player.position.x -= speed;
+        if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_D)) player.position.x += speed;
+
+        camera.setTarget(player.position);
+
+        // Glider
+        if (scene.inputManager.isKeyPressed(BABYLON.KeyboardEventTypes.KEY_SPACE) && player.position.y > 10) player.position.y -= 0.17;
+
+        // Storm
+        if (stormRadius > 160) stormRadius -= 0.25;
+        storm.scaling = new BABYLON.Vector3(stormRadius/180, 1, stormRadius/180);
+
+        if (stormRadius < 400 && Math.random() < 0.04) {
+          health = Math.max(0, health - 2);
+          document.getElementById("health").innerText = Math.floor(health);
+        }
+      });
+
+      // Touch / Click shooting + chest opening
+      canvas.addEventListener("pointerdown", (e) => {
+        sounds.gunshot.play();
+        gun.rotation.x = 0.95;
+        setTimeout(() => { if(gun) gun.rotation.x = 0.45; }, 100);
+
+        const ray = camera.getForwardRay();
+        const pick = scene.pickWithRay(ray);
+        if (pick.hit) {
+          if (pick.pickedMesh.name.startsWith("bot")) {
+            kills++;
+            vbucks += 100;
+            document.getElementById("kills").innerText = kills;
+            document.getElementById("vbucks").innerText = vbucks;
+            pick.pickedMesh.dispose();
+          } else if (pick.pickedMesh.name === "chest") {
+            openChest(pick.pickedMesh);
+          } else if (buildMode) {
+            placeStructure(pick.pickedPoint);
+          }
+        }
+      });
+
+      return scene;
+    }
+
+    function placeStructure(point) {
+      const wall = BABYLON.MeshBuilder.CreateBox("structure", {width:16, height:16, depth:3}, scene);
+      wall.position = point.clone();
+      wall.position.y += 8;
+      const mat = new BABYLON.StandardMaterial("wallmat", scene);
+      mat.diffuseColor = currentMaterial === "wood" ? new BABYLON.Color3(0.6,0.38,0.22) :
+                        currentMaterial === "metal" ? new BABYLON.Color3(0.7,0.7,0.75) : new BABYLON.Color3(0.58,0.58,0.65);
+      wall.material = mat;
+    }
+
+    function openChest(chest) {
+      const isRare = chest.isRare;
+      let rarity = isRare ? (Math.random() > 0.4 ? "Legendary" : "Epic") : ["Common","Uncommon","Rare"][Math.floor(Math.random()*3)];
+      let item = rarity + " " + (Math.random() > 0.5 ? "AR" : "Shotgun");
+      document.getElementById("lootTitle").innerText = isRare ? "RARE CHEST!" : "Chest Opened";
+      document.getElementById("lootContent").innerHTML = `<strong style="color:${rarity==='Legendary'?'gold':'purple'}">${item}</strong>`;
+      document.getElementById("lootPopup").style.display = "block";
+      vbucks += isRare ? 200 : 80;
+      document.getElementById("vbucks").innerText = vbucks;
+      chest.dispose();
+    }
+
+    function closeLoot() {
+      document.getElementById("lootPopup").style.display = "none";
+    }
+
+    function toggleGlide() {
+      // Glider boost
+      if (player.position.y > 15) player.position.y -= 25;
+    }
+
+    function shoot() {
+      // Trigger the same shooting logic as pointerdown
+      const ray = camera.getForwardRay();
+      const pick = scene.pickWithRay(ray);
+      sounds.gunshot.play();
+      gun.rotation.x = 0.95;
+      setTimeout(() => { if(gun) gun.rotation.x = 0.45; }, 100);
+      if (pick.hit && pick.pickedMesh.name.startsWith("bot")) {
+        kills++; vbucks += 100;
+        document.getElementById("kills").innerText = kills;
+        document.getElementById("vbucks").innerText = vbucks;
+        pick.pickedMesh.dispose();
+      }
+    }
+
+    const scene = createScene();
+    engine.runRenderLoop(() => scene.render());
+    window.addEventListener("resize", () => engine.resize());
+
+    // Keyboard (for desktop testing)
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "b" || e.key === "B") {
+        buildMode = !buildMode;
+        document.getElementById("buildUI").style.display = buildMode ? "block" : "none";
+      }
+      if (e.key === "1") currentMaterial = "wood";
+      if (e.key === "2") currentMaterial = "metal";
+      if (e.key === "3") currentMaterial = "brick";
+    });
+
+    function toggleShop() {
+      const shop = document.getElementById("shop");
+      shop.style.display = shop.style.display === "block" ? "none" : "block";
+    }
+
+    function buySkin(cost, color) {
+      if (vbucks >= cost) {
+        vbucks -= cost;
+        document.getElementById("vbucks").innerText = vbucks;
+        player.material.diffuseColor = BABYLON.Color3.FromHexString(color);
+      }
+    }
+  </script>
+</body>
+</html>
